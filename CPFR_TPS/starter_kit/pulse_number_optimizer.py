@@ -23,7 +23,7 @@ except ImportError as exc:
 
 ROOT = Path.cwd().resolve()
 SCRIPT_DIR = Path(__file__).resolve().parent
-SIM_NAME = re.compile(r'AUTO_sim(7|9)MeV_(\d+)(?:_(plus2mm|minus2mm))?\Z')
+SIM_NAME = re.compile(r'AUTO_sim(7|9)MeV_(\d+)(?:_(plus5mm|minus5mm))?\Z')
 MODES = ('CONV',)  # FIX: ottimizzazione SOLO CONV; FLASH resta escluso
 CHECK_TOLERANCE_GY = 0.05  # Solo per report diagnostico, mai per lo status nominale
 UPPER_PERCENT = 107.0  # Dmax 107%: limite di sicurezza, non soglia di copertura
@@ -534,8 +534,8 @@ def main():
                 m = SIM_NAME.fullmatch(sim.name)
                 if m.group(1) == energy:
                     groups.setdefault(m.group(2), set()).add(m.group(3) or 'originale')
-            if len(groups) != 1 or next(iter(groups.values())) != {'originale','plus2mm','minus2mm'}:
-                fail(f'Per {energy} MeV sono necessari originale, plus2mm e minus2mm dello stesso indice: {groups}')
+            if len(groups) != 1 or next(iter(groups.values())) != {'originale','plus5mm','minus5mm'}:
+                fail(f'Per {energy} MeV sono necessari originale, plus5mm e minus5mm dello stesso indice: {groups}')
 
     required_scripts = {'normalize': SCRIPT_DIR / 'dose_to_prescription.py',
                     'check': SCRIPT_DIR / 'check_isodose_PTV.py',

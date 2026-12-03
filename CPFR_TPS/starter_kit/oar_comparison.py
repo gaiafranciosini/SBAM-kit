@@ -24,7 +24,10 @@ import numpy as np
 
 LEVELS = (0.1, 1.0, 5.0, 10.0, 20.0, 50.0, 80.0, 95.0)
 EPS_GY = 1e-6
-SIM_RX = re.compile(r'^AUTO_sim(7|9)MeV_(\d+)(?:_(plus2mm|minus2mm))?$', re.I)
+# MODIFICA 23/11/2026 | I nomi di cartella ammessi devono corrispondere al manifest FULL CHAIN.
+# PRECEDENTE (fino al 23/11/2026): SIM_RX = re.compile(r'^AUTO_sim(7|9)MeV_(\d+)(?:_(plus2mm|minus2mm))?$', re.I)
+# NUOVO (dal 23/11/2026): SIM_RX = re.compile(r'^AUTO_sim(7|9)MeV_(\d+)(?:_(plus5mm|minus5mm))?$', re.I)
+SIM_RX = re.compile(r'^AUTO_sim(7|9)MeV_(\d+)(?:_(plus5mm|minus5mm))?$', re.I)
 MODES = ('CONV', 'FLASH')
 
 
@@ -201,8 +204,14 @@ def inspect_plan(sim, energy, mode, root, output, rois, roi_images, sitk, analyz
     analyzer_log = run_native_analyzer(analyzer, selected_dvhs, target, root, rx, rx_level_percent)
     status = statuses.get(name, 'UNKNOWN')
     basic = dict(plan=name, simulation=sim.name, energy_MeV=int(energy), mode=mode,
-                 aperture=('plus2mm' if sim.name.endswith('_plus2mm') else
-                           'minus2mm' if sim.name.endswith('_minus2mm') else 'nominal'),
+                 # MODIFICA 23/11/2026 | La colonna aperture dei CSV deve identificare correttamente la variante +5 mm.
+                 # PRECEDENTE (fino al 23/11/2026): aperture=('plus2mm' if sim.name.endswith('_plus2mm') else
+                 # NUOVO (dal 23/11/2026): aperture=('plus5mm' if sim.name.endswith('_plus5mm') else
+                 aperture=('plus5mm' if sim.name.endswith('_plus5mm') else
+                           # MODIFICA 23/11/2026 | La colonna aperture dei CSV deve identificare correttamente la variante -5 mm.
+                           # PRECEDENTE (fino al 23/11/2026): 'minus2mm' if sim.name.endswith('_minus2mm') else 'nominal'),
+                           # NUOVO (dal 23/11/2026): 'minus5mm' if sim.name.endswith('_minus5mm') else 'nominal'),
+                           'minus5mm' if sim.name.endswith('_minus5mm') else 'nominal'),
                  PTV_result=status, absolute_dose_map=str(doses[0]),
                  dvh_analyze_log=str(analyzer_log))
     rows, curves = [], {}
@@ -308,7 +317,15 @@ def main(argv=None):
         required=True,
         help='Prescription isodose level in percent',
     )
+    # MODIFICA 25/11/2026 | Selezione della modalita' da parte della FULL CHAIN.
+    # PRECEDENTE: nessun --mode; venivano sempre analizzati CONV e FLASH.
+    # NUOVO: --mode CONV/FLASH; se omesso, comportamento storico invariato.
+    # MOTIVO: confrontare solo i piani della modalita' e della tabella PTV corrente.
+    parser.add_argument('--mode', type=str.upper, choices=MODES,
+                        help='Treatment mode for this comparison (omit for legacy combined analysis)')
     args = parser.parse_args(argv)
+    analysis_modes = (args.mode,) if args.mode else MODES
+    report_suffix = '_' + args.mode if args.mode else ''
     root = args.root.expanduser().resolve()
     try:
         import SimpleITK as sitk
@@ -322,13 +339,21 @@ def main(argv=None):
     sims = selected_simulations(root, args.sim)
     rx = args.prescription_gy
     rx_level_percent = args.prescription_level_percent
-    current_names = {f'{sim.name}_{mode}' for sim in sims for mode in MODES}
+    # MODIFICA 25/11/2026 | Manifest PTV coerente con la modalita' richiesta.
+    # PRECEDENTE: current_names = {f'{sim.name}_{mode}' for sim in sims for mode in MODES}
+    # NUOVO: stesso controllo rigoroso del CSV, ma sui soli piani selezionati.
+    current_names = {f'{sim.name}_{mode}' for sim in sims for mode in analysis_modes}
     ptv_table = args.ptv_table if args.ptv_table.is_absolute() else root / args.ptv_table
     ptv_status, ptv_source = ptv_statuses(ptv_table.resolve(), current_names)
     stamp = dt.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    output = root / 'oar_analysis' / ('run_' + stamp)
+    # MODIFICA 25/11/2026 | Directory distinta per modalita', senza cambiare la struttura interna.
+    # PRECEDENTE: output = root / 'oar_analysis' / ('run_' + stamp)
+    # NUOVO: suffisso CONV/FLASH per identificare la run di confronto.
+    output = root / 'oar_analysis' / ('run_' + stamp + report_suffix)
     output.mkdir(parents=True, exist_ok=False)
-    print('=== OAR ANALYSIS: CURRENT FULL CHAIN RUN ONLY (7/9 MeV, CONV/FLASH) ===', flush=True)
+    # MODIFICA 25/11/2026 | Intestazione coerente con la modalita' analizzata.
+    # PRECEDENTE: print('=== OAR ANALYSIS: CURRENT FULL CHAIN RUN ONLY (7/9 MeV, CONV/FLASH) ===', flush=True)
+    print(f'=== OAR ANALYSIS: CURRENT FULL CHAIN RUN ONLY (7/9 MeV, {"/".join(analysis_modes)}) ===', flush=True)
     print(f'Root: {root}\nOutput: {output}\nOARs: {", ".join(p.stem[:-5] for p in rois)}', flush=True)
     print(f'OARs sourced from: {"Full Chain ROIs_plan arguments" if args.oar_plan else "input_log.out"}', flush=True)
     print(f'PTV status source: {ptv_source}', flush=True)
@@ -337,7 +362,10 @@ def main(argv=None):
     roi_images = {}
     for sim in sims:
         energy = SIM_RX.fullmatch(sim.name).group(1)
-        for mode in MODES:
+        # MODIFICA 25/11/2026 | Analizzare esclusivamente la modalita' richiesta.
+        # PRECEDENTE: for mode in MODES:
+        # NUOVO: for mode in analysis_modes:
+        for mode in analysis_modes:
             plan = f'{sim.name}_{mode}'
             try:
                 info, rows, curves = inspect_plan(sim, energy, mode, root, output,
@@ -419,40 +447,46 @@ def main(argv=None):
         fig.savefig(plots / f'DVH_comparison_{safe}_7and9MeV.png', dpi=150, bbox_inches='tight')
         plt.close(fig)
 
-    summary = [
-        'CURRENT FULL CHAIN RUN — 7/9 MeV OAR DOSE COMPARISON',
-        f'Successfully analyzed plans: {len(details)}; failed: {len(errors)}',
-        f'OAR list (from Full Chain): {", ".join(organ_names)}',
-        f'PTV source: {ptv_source}',
-        'Dmax = actual maximum Gy in OAR_plan voxel mask on absolute-dose BEV map.',
-        'D(v) = minimum Gy received by at least v% of the OAR; identical volume fractions in every plan.',
-        'Native dvh_analyze.py outputs and the numeric DVH curves are saved per plan.',
-        'Current-run PTV NO plans appear in ALL comparisons, but are excluded from PTV_YES recommendations.',
-        'Neither OAR prescription limits nor a single clinical winner are assumed.',
-        '', 'LOWEST DMAX PER OAR — ALL PLANS (7 + 9 MeV)',
-    ]
-    for r in all_dmax:
-        summary.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
-    summary.extend(['', 'LOWEST DOSE AT EQUAL OAR VOLUME — ALL PLANS (7 + 9 MeV)'])
-    for r in all_dv:
-        summary.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
-                       f'{r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
-    summary.extend(['', 'LOWEST DMAX PER OAR — PTV YES PLANS ONLY'])
-    for r in yes_dmax:
-        summary.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
-    if not yes_dmax:
-        summary.append('  No PTV-YES eligible plans with complete OAR metrics')
-    summary.extend(['', 'LOWEST DOSE AT EQUAL OAR VOLUME — PTV YES PLANS ONLY'])
-    for r in yes_dv:
-        summary.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
-                       f'{r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
-    if not yes_dv:
-        summary.append('  No PTV-YES eligible plans with complete OAR metrics')
-    summary.extend(['', 'For energy-specific winners see Best_*_per_energy_*.csv.',
-                    'Pareto summaries allow multiple optimal trade-off plans.',
-                    'A plan with the lowest Dmax need not also have the lowest D(v).',
-                    'All source AUTO_sim folders are preserved. Only current-run YES results receive OAR reports.',
-                    f'Output directory: {output}'])
+    # MODIFICA 24/11/2026 — Disattivata la vecchia sintesi testuale dei minimi.
+    # PRECEDENTE: venivano aggiunti al report i minimi Dmax/D(v) per ALL e PTV-YES.
+    # NUOVO: OAR_comparison_summary.txt conterra solo le tabelle OAR PTV-YES.
+    # MOTIVO: mantenere un solo report leggibile senza classifiche duplicate.
+    # BLOCCO PRECEDENTE INTEGRALMENTE COMMENTATO (non eliminato):
+    # summary = [
+    #     'CURRENT FULL CHAIN RUN — 7/9 MeV OAR DOSE COMPARISON',
+    #     f'Successfully analyzed plans: {len(details)}; failed: {len(errors)}',
+    #     f'OAR list (from Full Chain): {", ".join(organ_names)}',
+    #     f'PTV source: {ptv_source}',
+    #     'Dmax = actual maximum Gy in OAR_plan voxel mask on absolute-dose BEV map.',
+    #     'D(v) = minimum Gy received by at least v% of the OAR; identical volume fractions in every plan.',
+    #     'Native dvh_analyze.py outputs and the numeric DVH curves are saved per plan.',
+    #     'Current-run PTV NO plans appear in ALL comparisons, but are excluded from PTV_YES recommendations.',
+    #     'Neither OAR prescription limits nor a single clinical winner are assumed.',
+    #     '', 'LOWEST DMAX PER OAR — ALL PLANS (7 + 9 MeV)',
+    # ]
+    # for r in all_dmax:
+    #     summary.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
+    # summary.extend(['', 'LOWEST DOSE AT EQUAL OAR VOLUME — ALL PLANS (7 + 9 MeV)'])
+    # for r in all_dv:
+    #     summary.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
+    #                    f'{r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
+    # summary.extend(['', 'LOWEST DMAX PER OAR — PTV YES PLANS ONLY'])
+    # for r in yes_dmax:
+    #     summary.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
+    # if not yes_dmax:
+    #     summary.append('  No PTV-YES eligible plans with complete OAR metrics')
+    # summary.extend(['', 'LOWEST DOSE AT EQUAL OAR VOLUME — PTV YES PLANS ONLY'])
+    # for r in yes_dv:
+    #     summary.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
+    #                    f'{r["minimum_dose_Gy"]:.5f} Gy | {r["best_plan_s"]}')
+    # if not yes_dv:
+    #     summary.append('  No PTV-YES eligible plans with complete OAR metrics')
+    # summary.extend(['', 'For energy-specific winners see Best_*_per_energy_*.csv.',
+    #                 'Pareto summaries allow multiple optimal trade-off plans.',
+    #                 'A plan with the lowest Dmax need not also have the lowest D(v).',
+    #                 'All source AUTO_sim folders are preserved. Only current-run YES results receive OAR reports.',
+    #                 f'Output directory: {output}'])
+
     # Human-readable Dmax/D(v) tables: current-run plans only.
     # The report is placed in each current-run PTV=YES results/<AUTO_sim>_<MODE>/.
     # Existing runs are neither opened for writing nor re-analyzed.
@@ -463,49 +497,146 @@ def main(argv=None):
         item = by_organ[r['OAR']].setdefault(r['plan'],
               {'Dmax': r['Dmax_Gy'], 'PTV': r['PTV_result'], 'Dv': {}})
         item['Dv'][r['volume_percent']] = r['D_v_Gy']
+    # MODIFICA 24/11/2026 — Report OAR visibile solo per i piani con PTV=YES.
+    # PRECEDENTE: il report elencava tutte le AUTO_sim e includeva le righe PTV=NO.
+    # PRECEDENTE: f'Current-run AUTO_sim folders: {", ".join(p.name for p in sims)}',
+    # PRECEDENTE: 'PTV=NO plans are shown for reference; winners eligible for selection must have PTV=YES.',
+    # NUOVO: filtrare soltanto i piani con copertura PTV=YES nel report.
+    # MOTIVO: mostrare per Encefalo/Osso/Muscolo esclusivamente le dosi dei piani ammessi.
+    yes_plan_names = [plan for plan in names if details[plan]['PTV_result'] == 'YES']
     table = [
-        'OAR DOSE COMPARISON — CURRENT FULL CHAIN RUN ONLY',
-        f'Current-run AUTO_sim folders: {", ".join(p.name for p in sims)}',
+        'OAR DOSE COMPARISON — PTV-YES PLANS ONLY',
+        f'PTV-YES plans: {", ".join(yes_plan_names) if yes_plan_names else "None"}',
         f'Compared OARs (patient-dependent): {", ".join(organ_names)}',
         'Dmax: highest absolute Gy within each OAR_plan mask.',
         'D(v): Gy delivered to at least v% of the SAME OAR volume in each plan.',
-        'PTV=NO plans are shown for reference; winners eligible for selection must have PTV=YES.',
+        'Only plans meeting the nominal PTV prescription criterion (PTV=YES) are shown.',
     ]
     for organ in organ_names:
         table.extend(['', '=' * 85, f'OAR: {organ}', '=' * 85])
         head = ['PLAN', 'PTV', 'Dmax Gy', *[f'D{v:g}% Gy' for v in fractions]]
-        widths = [max(35, max(len(n) for n in names)), 5, 11] + [12] * len(fractions)
+        # MODIFICA 24/11/2026 — Larghezza basata sui soli piani visibili.
+        # PRECEDENTE: widths = [max(35, max(len(n) for n in names)), 5, 11] + [12] * len(fractions)
+        # NUOVO: il massimo considera solo yes_plan_names, con default per nessun PTV-YES.
+        widths = [max([35, *(len(n) for n in yes_plan_names)]), 5, 11] + [12] * len(fractions)
         def format_line(items):
             return ' | '.join(f'{str(v):<{width}}' for v, width in zip(items, widths))
         table.append(format_line(head))
         table.append('-' * len(table[-1]))
-        for plan in names:
+        # MODIFICA 24/11/2026 — Filtro PTV=YES nella sola presentazione della tabella.
+        # PRECEDENTE: for plan in names:
+        # NUOVO: for plan in yes_plan_names:
+        # MOTIVO: nessun piano PTV=NO nel report TXT / full_log / table_oar.txt.
+        for plan in yes_plan_names:
             data = by_organ[organ].get(plan)
             if data is None:
                 continue
             table.append(format_line([plan, data['PTV'], fmt(data['Dmax']),
                                      *[fmt(data['Dv'][v]) for v in fractions]]))
-    table.extend(['', 'LOWEST DMAX PER OAR — CURRENT RUN (ALL PLANS)'])
-    for r in all_dmax:
-        table.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
-    table.extend(['', 'LOWEST D(V) AT EQUAL OAR VOLUME — CURRENT RUN (ALL PLANS)'])
-    for r in all_dv:
-        table.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
-                     f'{r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
-    table.extend(['', 'LOWEST DMAX PER OAR — PTV-YES PLANS ONLY'])
-    for r in yes_dmax:
-        table.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
-    table.extend(['', 'LOWEST D(V) AT EQUAL OAR VOLUME — PTV-YES PLANS ONLY'])
-    for r in yes_dv:
-        table.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
-                     f'{r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
-    if not yes_dmax:
-        table.append('  No PTV=YES plans available.')
-    table.extend(['', 'NOTE: Dmax and D(v) minima may occur in different plans.',
-                  'The comparison does not establish a single clinical winner.',
-                  'Unanalyzable plans are excluded from minima; see analysis_errors.csv.'])
+    # MODIFICA 24/11/2026 — Disattivate tutte le sezioni dopo le tabelle OAR.
+    # PRECEDENTE: sezioni LOWEST DMAX, LOWEST D(V), SUMMARY BY SIMULATION, note.
+    # NUOVO: il report termina immediatamente dopo le tabelle degli OAR PTV-YES.
+    # MOTIVO: niente elenchi di minimi, vincitori o riepiloghi prolissi nel TXT.
+    # BLOCCO PRECEDENTE INTEGRALMENTE COMMENTATO (non eliminato):
+    # table.extend(['', 'LOWEST DMAX PER OAR — CURRENT RUN (ALL PLANS)'])
+    # for r in all_dmax:
+    #     table.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
+    # table.extend(['', 'LOWEST D(V) AT EQUAL OAR VOLUME — CURRENT RUN (ALL PLANS)'])
+    # for r in all_dv:
+    #     table.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
+    #                  f'{r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
+    # table.extend(['', 'LOWEST DMAX PER OAR — PTV-YES PLANS ONLY'])
+    # for r in yes_dmax:
+    #     table.append(f'  {r["OAR"]}: {r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
+    # table.extend(['', 'LOWEST D(V) AT EQUAL OAR VOLUME — PTV-YES PLANS ONLY'])
+    # for r in yes_dv:
+    #     table.append(f'  {r["OAR"]} D{r["volume_percent"]:g}%: '
+    #                  f'{r["minimum_dose_Gy"]:.5f} Gy — {r["best_plan_s"]}')
+    # if not yes_dmax:
+    #     table.append('  No PTV=YES plans available.')
+    # table.extend(['', 'NOTE: Dmax and D(v) minima may occur in different plans.',
+    #               'The comparison does not establish a single clinical winner.',
+    #               'Unanalyzable plans are excluded from minima; see analysis_errors.csv.'])
+    # # ========================================================================
+    # # AGGIUNTA 23/11/2026 — SOLO TABELLA RIASSUNTIVA DOPO IL REPORT ESISTENTE
+    # # PRECEDENTE: il report terminava con le tre NOTE e passava subito a:
+    # #             common_report = '\n'.join(table) + '\n'
+    # # NUOVO: viene aggiunta IN CODA una tabella per simulazione, mantenendo
+    # #        integralmente il contenuto precedente e tutti i calcoli invariati.
+    # # MOTIVO: identificare rapidamente quanti e quali OAR hanno la Dmax
+    # #         minima e per quali OAR/livelli D(v) ciascun piano e' minimo.
+    # # Nessun nuovo nome di piano, legenda o file di report.
+    # # I minimi, inclusi eventuali ex aequo, sono quelli GIA' calcolati
+    # # in all_dmax / all_dv (comparazione ALL PLANS).
+    # # ========================================================================
+    # from textwrap import wrap
+    #
+    # dmax_min_per_plan = defaultdict(set)
+    # dv_min_per_plan = defaultdict(lambda: defaultdict(set))
+    # for item in all_dmax:
+    #     for plan_id in item['best_plan_s'].split('; '):
+    #         if plan_id:
+    #             dmax_min_per_plan[plan_id].add(item['OAR'])
+    # for item in all_dv:
+    #     for plan_id in item['best_plan_s'].split('; '):
+    #         if plan_id:
+    #             dv_min_per_plan[plan_id][item['OAR']].add(item['volume_percent'])
+    #
+    # plan_width = max(10, *(len(plan_id) for plan_id in names))
+    # # MODIFICA 24/11/2026 — SOLO TITOLI INGLESI DELLA TABELLA AGGIUNTA.
+    # # PRECEDENTE: SIMULAZIONE | PTV | N OAR DMAX | OAR CON DMAX MINIMA |
+    # #             N D(v) MIN | OAR E LIVELLI D(v) MINIMI
+    # # NUOVO: SIMULATION | PTV | OAR DMAX WINS | OAR WITH LOWEST DMAX |
+    # #        D(v) WINS | OAR AND LOWEST D(v) LEVELS
+    # # MOTIVO: uniformita' linguistica con il report OAR, gia' in inglese.
+    # hdr = [('SIMULATION', plan_width), ('PTV', 3), ('OAR DMAX WINS', 13),
+    #        ('OAR WITH LOWEST DMAX', 28), ('D(v) WINS', 10),
+    #        ('OAR AND LOWEST D(v) LEVELS', 55)]
+    # widths = [max(len(label), width) for label, width in hdr]
+    #
+    # def summary_line(values):
+    #     return ' | '.join(str(value).ljust(width) for value, width in zip(values, widths))
+    #
+    # table.extend(['', '=' * len(summary_line([x[0] for x in hdr])),
+    #               # MODIFICA 24/11/2026 — traduzione soltanto della testata.
+    #               # PRECEDENTE: 'TABELLA RIASSUNTIVA PER SIMULAZIONE — DOSI MINIME (ALL PLANS)'
+    #               # NUOVO: 'SUMMARY BY SIMULATION — LOWEST OAR DOSES (ALL PLANS)'
+    #               # MOTIVO: il report destinato alla tesi deve essere in inglese.
+    #               'SUMMARY BY SIMULATION — LOWEST OAR DOSES (ALL PLANS)',
+    #               summary_line([x[0] for x in hdr]),
+    #               '-+-'.join('-' * width for width in widths)])
+    #
+    # for plan_id in names:
+    #     organs_dmax = sorted(dmax_min_per_plan.get(plan_id, set()))
+    #     organs_dv = dv_min_per_plan.get(plan_id, {})
+    #     num_dv = sum(len(levels) for levels in organs_dv.values())
+    #     dmax_text = ', '.join(organs_dmax) if organs_dmax else '-'
+    #     dmax_lines = wrap(dmax_text, width=widths[3], break_long_words=False,
+    #                       break_on_hyphens=False) or ['-']
+    #     dv_lines = []
+    #     for organ in sorted(organs_dv):
+    #         doses = ', '.join(f'D{v:g}%' for v in sorted(organs_dv[organ]))
+    #         dv_lines.extend(wrap(f'{organ}: {doses}', width=widths[5],
+    #                              break_long_words=False, break_on_hyphens=False))
+    #     if not dv_lines:
+    #         dv_lines = ['-']
+    #     status = details[plan_id]['PTV_result']
+    #     nlines = max(len(dmax_lines), len(dv_lines))
+    #     for i in range(nlines):
+    #         table.append(summary_line([
+    #             plan_id if i == 0 else '',
+    #             status if i == 0 else '',
+    #             len(organs_dmax) if i == 0 else '',
+    #             dmax_lines[i] if i < len(dmax_lines) else '',
+    #             num_dv if i == 0 else '',
+    #             dv_lines[i] if i < len(dv_lines) else '',
+    #         ]))
+    #     table.append('-+-'.join('-' * width for width in widths))
+
     common_report = '\n'.join(table) + '\n'
-    with (output / 'OAR_comparison_table.txt').open('x', encoding='utf-8') as stream:
+    # MODIFICA 25/11/2026 | Nome del TXT coerente con FULL_CHAIN_70mm.sh.
+    # PRECEDENTE: with (output / 'OAR_comparison_table.txt').open('x', encoding='utf-8') as stream:
+    with (output / f'OAR_comparison_table{report_suffix}.txt').open('x', encoding='utf-8') as stream:
         stream.write(common_report)
 
     # Only current-run PTV-YES plans get an individual table_oar.txt.
@@ -538,9 +669,15 @@ def main(argv=None):
             shutil.copy2(local / 'dvh_analyze.log', destination / 'dvh_analyze.log')
             print(f'  OAR TABLE SAVED: {destination / "table_oar.txt"}', flush=True)
 
-    (output / 'OAR_comparison_summary.txt').write_text('\n'.join(summary) + '\n', encoding='utf-8')
+    # MODIFICA 24/11/2026 — Anche il sommario TXT riporta solo le tabelle PTV-YES.
+    # PRECEDENTE: (output / 'OAR_comparison_summary.txt').write_text('\n'.join(summary) + '\n', encoding='utf-8')
+    # NUOVO: contenuto identico alle sole tabelle OAR PTV-YES (nessun post-tabella).
+    # MODIFICA 25/11/2026 | Distinguere anche il sommario per modalita'.
+    # PRECEDENTE: (output / 'OAR_comparison_summary.txt').write_text(common_report, encoding='utf-8')
+    (output / f'OAR_comparison_summary{report_suffix}.txt').write_text(common_report, encoding='utf-8')
     # Include the FULL current-run OAR comparison table in full_log.txt.
-    # This table also reports all-plans and PTV-YES-only Dmax / D(v) minima.
+    # PRECEDENTE: This table also reports all-plans and PTV-YES-only Dmax / D(v) minima.
+    # NUOVO: This table contains only OAR Dmax and D(v) measurements for PTV-YES plans.
     print('\n' + common_report, flush=True)
     if errors:
         print(f'WARNING: {len(errors)} plan(s) could not be assessed. '

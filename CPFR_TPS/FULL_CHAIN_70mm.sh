@@ -40,6 +40,7 @@ available_CPUs=""
 INPs=""
 primaries_per_CPU=""
 CPUs=""
+MOD=""
 
 # Legge il file riga per riga
 while IFS= read -r line; do
@@ -62,6 +63,9 @@ while IFS= read -r line; do
         "AVAILABLE CPUs:"*)
             available_CPUs=${line#AVAILABLE CPUs: }
             ;;
+        "MODALITY:"*)
+           MOD=${line#MODALITY: }
+           ;;
         "INP FILES:"*)
             INPs=${line#INP FILES: }
             ;;
@@ -70,13 +74,13 @@ while IFS= read -r line; do
             ;;
         "USED CPUs:"*)
             CPUs=${line#USED CPUs: }
+        
             ;;
     esac
 done < "$file"
 
 # Array associativi per energia (pulses e indice della cartella AUTO_sim)
-declare -A pulsesFLASH_by_E
-declare -A pulsesCONV_by_E
+declare -A pulses_by_E
 declare -A AUTO_IDX
 
 #CALIBRATION FACTORS (primaries/pulse)
@@ -447,7 +451,7 @@ for E in "${energies[@]}"; do
       }
     }
     print "";
-  }')
+  }') 
 
   read -r bestYsize < <(grep "Ysize:" sim${E}MeV/field_size.out | awk '{
     for(i=1; i <= NF; i++) {
@@ -551,45 +555,33 @@ for E in "${energies[@]}"; do
   python3 ../starter_kit/map_refill.py -ct ../imgs/CT_plan.mhd -dose DOSE_${E}MeV_GRID.mhd -out DOSE_${E}MeV.mhd
   python3 ../starter_kit/map_astype.py DOSE_${E}MeV.mhd float32
 
-  echo "Creating dose map and DVH for ${E}MeV"
-  mkdir -p DVH${E}MeV_FLASH
-  mkdir -p DVH${E}MeV_CONV
-  factor_FLASH="kFLASH_${E}MeV"
-  factor_CONV="kCONV_${E}MeV"
+  
+  echo "Creating dose map and DVH for ${E}MeV (${MOD})"
+  mkdir -p DVH${E}MeV_${MOD}
+  factor="k${MOD}_${E}MeV"
+  echo "factor : ${factor}"
+  mv DOSE_${E}MeV.mhd DOSE_${E}MeV_${MOD}.mhd
+  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_${MOD}.mhd -multiplier "${!factor}"   # 1pulse
+  cp DOSE_${E}MeV_${MOD}.mhd DOSE_${E}MeV_1pulses_${MOD}.mhd
+  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_${MOD}.mhd -type float -fileLabel ${E}MeV_${MOD} -dir DVH${E}MeV_${MOD} --binningDVH 10000 > trash.out
 
-  cp DOSE_${E}MeV.mhd DOSE_${E}MeV_FLASH.mhd
-  mv DOSE_${E}MeV.mhd DOSE_${E}MeV_CONV.mhd
-  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_FLASH.mhd -multiplier "${!factor_FLASH}"   # 1pulse
-  cp DOSE_${E}MeV_FLASH.mhd DOSE_${E}MeV_1pulses_FLASH.mhd
-  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_CONV.mhd -multiplier "${!factor_CONV}"   # 1pulse
-  cp DOSE_${E}MeV_CONV.mhd DOSE_${E}MeV_1pulses_CONV.mhd
-  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_FLASH.mhd -type float -fileLabel ${E}MeV_FLASH -dir DVH${E}MeV_FLASH --binningDVH 10000 > trash.out
-  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_CONV.mhd -type float -fileLabel ${E}MeV_CONV -dir DVH${E}MeV_CONV --binningDVH 10000 > trash.out
-  pulses_FLASH=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_FLASH/PTV_plan${E}MeV_FLASH.txt ${preD} ${preV} --preD_percent ${Pdose})
-  pulses_CONV=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_CONV/PTV_plan${E}MeV_CONV.txt ${preD} ${preV} --preD_percent ${Pdose})
+  pulses=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_${MOD}/PTV_plan${E}MeV_${MOD}.txt ${preD} ${preV} --preD_percent ${Pdose})
 
   # memorizza i pulses di QUESTA energia
-  pulsesFLASH_by_E[$E]=$pulses_FLASH
-  pulsesCONV_by_E[$E]=$pulses_CONV
+  pulses_by_E[$E]=$pulses
 
-  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_FLASH.mhd -multiplier "${pulses_FLASH}"
-  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_CONV.mhd -multiplier "${pulses_CONV}"
-  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_FLASH.mhd -type float -fileLabel ${E}MeV_FLASH -dir DVH${E}MeV_FLASH --binningDVH 1000  > trash.out
-  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_CONV.mhd -type float -fileLabel ${E}MeV_CONV -dir DVH${E}MeV_CONV --binningDVH 1000  > trash.out
-  python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_FLASH -dir1 DVH${E}MeV_FLASH -roi PTV_plan "${ROIs_plan[@]}" > trash.out
-  python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_CONV -dir1 DVH${E}MeV_CONV -roi PTV_plan "${ROIs_plan[@]}" > trash.out
-  python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_FLASH/PTV_plan${E}MeV_FLASH.txt -preD ${preD} > DVH${E}MeV_FLASH/DVH_PTV_FLASH.out
-  python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_CONV/PTV_plan${E}MeV_CONV.txt -preD ${preD} > DVH${E}MeV_CONV/DVH_PTV_CONV.out
-  cp DOSE_${E}MeV_FLASH.mhd DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH.mhd
-  cp DOSE_${E}MeV_CONV.mhd DOSE_${E}MeV_${pulses_CONV}pulses_CONV.mhd
-  DVHdirs+=("sim${E}MeV/DVH${E}MeV_FLASH")
-  DVHdirs+=("sim${E}MeV/DVH${E}MeV_CONV")
+  python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_${MOD}.mhd -multiplier "${pulses}"
+  ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_${MOD}.mhd -type float -fileLabel ${E}MeV_${MOD} -dir DVH${E}MeV_${MOD} --binningDVH 1000 > trash.out
+  python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_${MOD} -dir1 DVH${E}MeV_${MOD} -roi PTV_plan "${ROIs_plan[@]}" > trash.out
+  python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_${MOD}/PTV_plan${E}MeV_${MOD}.txt -preD ${preD} > DVH${E}MeV_${MOD}/DVH_PTV_${MOD}.out
+  cp DOSE_${E}MeV_${MOD}.mhd DOSE_${E}MeV_${pulses}pulses_${MOD}.mhd
+  DVHdirs+=("sim${E}MeV/DVH${E}MeV_${MOD}")
   cd ..
   echo "Ripristino le dimensioni originali della Mappa di Dose per ${E}MeV..."
 
   # 1. De-crop (padding)
-  python3 starter_kit/mhd_decrop.py -i sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH.mhd -o sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_PADDED.mhd -cz "$cropZ" -r "imgs/Phantom.mhd"
-  python3 starter_kit/mhd_decrop.py -i sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV.mhd -o sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_PADDED.mhd -cz "$cropZ" -r "imgs/Phantom.mhd"
+  python3 starter_kit/mhd_decrop.py -i sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}.mhd -o sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}_PADDED.mhd -cz "$cropZ" -r "imgs/Phantom.mhd"
+  
 
   # 2. De-shift
   invSHx=$PTVx
@@ -599,22 +591,16 @@ for E in "${energies[@]}"; do
   invSHz=$Z0crop
   echo "$invSHz" > imgs/invSHz.txt
 
- # python3 starter_kit/map_shift.py "sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_PADDED.mhd" "${invSHx}" "${invSHy}" "${invSHz}" sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_PADDED_deSH.mhd
-#  python3 starter_kit/map_shift.py "sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_PADDED.mhd" "${invSHx}" "${invSHy}" "${invSHz}" sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_PADDED_deSH.mhd
   awk '/ROTATION MATRIX/{flag=1; next} /Rotated image/{flag=0} flag' imgs/CT_ROT_matrix.txt | tr -d '[]' > imgs/rotation_matrix.txt
 
   # 3. Contro-rotazione
-  python3 starter_kit/RotDoseQuat.py "sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_PADDED.mhd" "imgs/rotation_matrix.txt" "sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_FINAL.mhd"
-  echo "Dose Map FLASH rotated and saved in sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_FINAL.mhd"
+  python3 starter_kit/RotDoseQuat.py "sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}_PADDED.mhd" "imgs/rotation_matrix.txt" "sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}_FINAL.mhd"
+  echo "Dose Map ${MOD} rotated and saved in sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}_FINAL.mhd"
 
-  python3 starter_kit/RotDoseQuat.py "sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_PADDED.mhd" "imgs/rotation_matrix.txt" "sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_FINAL.mhd"
-  echo "Dose Map CONV rotated and saved in sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_FINAL.mhd"
 
-  mv sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH.mhd sim${E}MeV/DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH_BEV.mhd
-  mv sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV.mhd  sim${E}MeV/DOSE_${E}MeV_${pulses_CONV}pulses_CONV_BEV.mhd
+  mv sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}.mhd sim${E}MeV/DOSE_${E}MeV_${pulses}pulses_${MOD}_BEV.mhd
   echo "---------------------------------------------------------------"
-  echo "                   PULSES ${E}MeV FLASH: ${pulses_FLASH}       "
-  echo "                   PULSES ${E}MeV CONV: ${pulses_CONV}         "
+  echo "                   PULSES ${E}MeV ${MOD}: ${pulses}            "
   echo "---------------------------------------------------------------"
 done
 
@@ -636,10 +622,10 @@ for E in "${energies[@]}"; do
   mv "sim${E}MeV" "AUTO_sim${E}MeV_$idx"
   AUTO_IDX[$E]=$idx
 
-  pf="${pulsesFLASH_by_E[$E]}"
-  pc="${pulsesCONV_by_E[$E]}"
-  if [ -z "$pf" ] || [ -z "$pc" ]; then
-    echo "ERRORE: pulses non trovati per E=${E} (pf='${pf}' pc='${pc}')" >&2
+  p="${pulses_by_E[$E]}"
+ 
+  if [ -z "$p" ]; then
+    echo "ERRORE: pulses non trovati per E=${E} (p='${p})" >&2
     exit 1
   fi
 
@@ -655,15 +641,13 @@ for E in "${energies[@]}"; do
   rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_1pulses_FLASH.mhd
   rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_GRID.mhd
   rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_orig.mhd
-  rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_CONV.mhd
-  rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_FLASH.mhd
+  rm -f "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${MOD}.mhd
   rm -f "AUTO_sim${E}MeV_$idx"/dose_tot*.mhd
   rm -f "AUTO_sim${E}MeV_$idx"/avg.mhd
-
-  python3 starter_kit/create_isodosemap.py -i "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pf}pulses_FLASH_BEV.mhd -o "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pf}pulses_FLASH_BEV_isodose.mhd
-  python3 starter_kit/create_isodosemap.py -i "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pc}pulses_CONV_BEV.mhd -o "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pc}pulses_CONV_BEV_isodose.mhd
-  python3 starter_kit/create_isodosemap.py -i "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pf}pulses_FLASH_FINAL.mhd -o "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pf}pulses_FLASH_FINAL_isodose.mhd
-  python3 starter_kit/create_isodosemap.py -i "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pc}pulses_CONV_FINAL.mhd -o "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${pc}pulses_CONV_FINAL_isodose.mhd
+  cp "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_BEV.mhd "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_BEV_isodose.mhd
+  cp "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_FINAL.mhd "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_FINAL_isodose.mhd
+  python3 starter_kit/map_rescale.py "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_BEV_isodose.mhd -divider ${preD}
+  python3 starter_kit/map_rescale.py "AUTO_sim${E}MeV_$idx"/DOSE_${E}MeV_${p}pulses_${MOD}_FINAL_isodose.mhd -divider ${preD}
 done
 
 # isocentro del PTV in cm: una riga "x y z"
@@ -678,18 +662,16 @@ for E in "${energies[@]}"; do
   idx="${AUTO_IDX[$E]}"
   SIMDIR="AUTO_sim${E}MeV_${idx}"
 
-  for MODE in FLASH CONV; do
-    # il numero di impulsi nel nome viene sostituito dall'asterisco
-    maps=( "${SIMDIR}"/DOSE_${E}MeV_*pulses_${MODE}_BEV_isodose.mhd )
+  maps=( "${SIMDIR}"/DOSE_${E}MeV_*pulses_${MOD}_BEV_isodose.mhd )
 
     if [[ ${#maps[@]} -eq 0 ]]; then
-      echo "Attenzione: mappa ${MODE} non trovata in ${SIMDIR}"
+      echo "Attenzione: mappa ${MOD} non trovata in ${SIMDIR}"
       continue
     elif [[ ${#maps[@]} -gt 1 ]]; then
-      echo "Attenzione: piu' mappe ${MODE} in ${SIMDIR}, uso ${maps[0]}"
+      echo "Attenzione: piu' mappe ${MOD} in ${SIMDIR}, uso ${maps[0]}"
     fi
     MAP="${maps[0]}"
-    OUT="${SIMDIR}/ISODOSE_BEV_${E}_${MODE}_${idx}.png"
+    OUT="${SIMDIR}/ISODOSE_BEV_${E}_${MOD}_${idx}.png"
 
     rm -f plot.png
     python3 -W ignore starter_kit/map_viewer_isodose.py \
@@ -702,17 +684,16 @@ for E in "${energies[@]}"; do
       echo "Errore: il viewer non ha prodotto l'immagine per $MAP"
     fi
   done
-done
 
 #++++++++++++++++++++++++++++++++++
-# VARIANTI APERTURA +2 mm / -2 mm  (in SEQUENZA: prima plus, poi minus)
+# VARIANTI APERTURA +5 mm / -5 mm  (in SEQUENZA: prima plus, poi minus)
 #++++++++++++++++++++++++++++++++++
 run_variant() {
   local TAG="$1"                 # plus | minus
-  local VAR="${TAG}2mm"
-  local E SIM AUTO inp run MODE p base degRot cropZ invSHx invSHy invSHz
+  local VAR="${TAG}5mm"
+  local E SIM AUTO inp run  p base degRot cropZ invSHx invSHy invSHz
   local Xi_right Xf_right Xi_left Xf_left Yi_down Yf_down Yi_up Yf_up
-  local pulses_FLASH pulses_CONV factor_FLASH factor_CONV
+  local pulses factor
   local -A P
   local DVHdirs=()
   W_PIDS=(); W_NAMES=()
@@ -800,54 +781,49 @@ run_variant() {
     python3 ../starter_kit/map_astype.py DOSE_${E}MeV.mhd float32
 
     echo "Creating dose map and DVH for ${E}MeV (${VAR})"
-    mkdir -p DVH${E}MeV_FLASH DVH${E}MeV_CONV
-    factor_FLASH="kFLASH_${E}MeV"; factor_CONV="kCONV_${E}MeV"
-
-    cp DOSE_${E}MeV.mhd DOSE_${E}MeV_FLASH.mhd
-    mv DOSE_${E}MeV.mhd DOSE_${E}MeV_CONV.mhd
-    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_FLASH.mhd -multiplier "${!factor_FLASH}"
-    cp DOSE_${E}MeV_FLASH.mhd DOSE_${E}MeV_1pulses_FLASH.mhd
-    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_CONV.mhd -multiplier "${!factor_CONV}"
-    cp DOSE_${E}MeV_CONV.mhd DOSE_${E}MeV_1pulses_CONV.mhd
-    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_FLASH.mhd -type float -fileLabel ${E}MeV_FLASH -dir DVH${E}MeV_FLASH --binningDVH 10000 > trash.out
-    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_CONV.mhd  -type float -fileLabel ${E}MeV_CONV  -dir DVH${E}MeV_CONV  --binningDVH 10000 > trash.out
+    mkdir -p DVH${E}MeV_${MOD} 
+    factor_name="k${MOD}_${E}MeV"
+    factor="${!factor_name}"
+    echo "${factor}"
+    cp DOSE_${E}MeV.mhd DOSE_${E}MeV_${MOD}.mhd
+    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_${MOD}.mhd -multiplier "${factor}"
+    cp DOSE_${E}MeV_${MOD}.mhd DOSE_${E}MeV_1pulses_${MOD}.mhd
+    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_${MOD}.mhd -type float -fileLabel ${E}MeV_${MOD} -dir DVH${E}MeV_${MOD} --binningDVH 10000 > trash.out
+    
 
     # stessi argomenti del caso nominale (incluso --preD_percent)
-    pulses_FLASH=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_FLASH/PTV_plan${E}MeV_FLASH.txt ${preD} ${preV} --preD_percent ${Pdose})
-    pulses_CONV=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_CONV/PTV_plan${E}MeV_CONV.txt   ${preD} ${preV} --preD_percent ${Pdose})
+    pulses=$(python3 ../starter_kit/findPulses.py DVH${E}MeV_${MOD}/PTV_plan${E}MeV_${MOD}.txt ${preD} ${preV} --preD_percent ${Pdose})
+   
 
-    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_FLASH.mhd -multiplier "${pulses_FLASH}"
-    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_CONV.mhd  -multiplier "${pulses_CONV}"
-    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_FLASH.mhd -type float -fileLabel ${E}MeV_FLASH -dir DVH${E}MeV_FLASH --binningDVH 1000 > trash.out
-    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_CONV.mhd  -type float -fileLabel ${E}MeV_CONV  -dir DVH${E}MeV_CONV  --binningDVH 1000 > trash.out
-    python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_FLASH -dir1 DVH${E}MeV_FLASH -roi PTV_plan "${ROIs_plan[@]}" > trash.out
-    python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_CONV  -dir1 DVH${E}MeV_CONV  -roi PTV_plan "${ROIs_plan[@]}" > trash.out
-    python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_FLASH/PTV_plan${E}MeV_FLASH.txt -preD ${preD} > DVH${E}MeV_FLASH/DVH_PTV_FLASH.out
-    python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_CONV/PTV_plan${E}MeV_CONV.txt   -preD ${preD} > DVH${E}MeV_CONV/DVH_PTV_CONV.out
-    cp DOSE_${E}MeV_FLASH.mhd DOSE_${E}MeV_${pulses_FLASH}pulses_FLASH.mhd
-    cp DOSE_${E}MeV_CONV.mhd  DOSE_${E}MeV_${pulses_CONV}pulses_CONV.mhd
-    DVHdirs+=("${SIM}/DVH${E}MeV_FLASH" "${SIM}/DVH${E}MeV_CONV")   # locale: niente mix plus/minus
+    python3 ../starter_kit/map_rescale.py DOSE_${E}MeV_${MOD}.mhd -multiplier "${pulses}"
+   
+    ../starter_kit/ComputeDVH/ComputeDVH.py -Dgoal 1 -roi ../imgs/PTV_plan.mhd "${all_rois_path[@]}" -dose DOSE_${E}MeV_${MOD}.mhd -type float -fileLabel ${E}MeV_${MOD} -dir DVH${E}MeV_${MOD} --binningDVH 1000 > trash.out
+    python3 ../starter_kit/plotDVH.py -label1 ${E}MeV_${MOD} -dir1 DVH${E}MeV_${MOD} -roi PTV_plan "${ROIs_plan[@]}" > trash.out
+   
+    python3 ../starter_kit/readDVH.py -DVH DVH${E}MeV_${MOD}/PTV_plan${E}MeV_${MOD}.txt -preD ${preD} > DVH${E}MeV_${MOD}/DVH_PTV_${MOD}.out
+   
+    cp DOSE_${E}MeV_${MOD}.mhd DOSE_${E}MeV_${pulses}pulses_${MOD}.mhd
+    
+    DVHdirs+=("${SIM}/DVH${E}MeV_${MOD}" )   # locale: niente mix plus/minus
     cd ..
 
     echo "Ripristino le dimensioni originali della mappa di dose per ${E}MeV (${VAR})..."
-    P=([FLASH]="$pulses_FLASH" [CONV]="$pulses_CONV")
-    for MODE in FLASH CONV; do
-      p="${P[$MODE]}"
-      base="${SIM}/DOSE_${E}MeV_${p}pulses_${MODE}"
-      python3 starter_kit/mhd_decrop.py -i "${base}.mhd" -o "${base}_PADDED.mhd" -cz "$cropZ" -r "imgs/Phantom.mhd"
-      #python3 starter_kit/map_shift.py "${base}_PADDED.mhd" "$invSHx" "$invSHy" "$invSHz" "${base}_PADDED_deSH.mhd"
-      python3 starter_kit/RotDoseQuat.py "${base}_PADDED.mhd" "imgs/rotation_matrix.txt" "${base}_FINAL.mhd"
-      mv "${base}.mhd" "${base}_BEV.mhd"
-      python3 starter_kit/create_isodosemap.py -i "${base}_BEV.mhd"   -o "${base}_BEV_isodose.mhd"
-      python3 starter_kit/create_isodosemap.py -i "${base}_FINAL.mhd" -o "${base}_FINAL_isodose.mhd"
-  done
+    p="$pulses"
+    base="${SIM}/DOSE_${E}MeV_${p}pulses_${MOD}"
+    python3 starter_kit/mhd_decrop.py -i "${base}.mhd" -o "${base}_PADDED.mhd" -cz "$cropZ" -r "imgs/Phantom.mhd"
+    python3 starter_kit/RotDoseQuat.py "${base}_PADDED.mhd" "imgs/rotation_matrix.txt" "${base}_FINAL.mhd"
+    mv "${base}.mhd" "${base}_BEV.mhd"
+    cp "${base}_BEV.mhd" "${base}_BEV_isodose.mhd"
+    cp "${base}_FINAL.mhd" "${base}_FINAL_isodose.mhd"
+    python3 starter_kit/map_rescale.py "${base}_BEV_isodose.mhd" -divider ${preD}
+    python3 starter_kit/map_rescale.py "${base}_FINAL_isodose.mhd" -divider ${preD}
+  
  
 
     
 
     echo "---------------------------------------------------------------"
-    echo "          PULSES ${E}MeV FLASH (${VAR}): ${pulses_FLASH}"
-    echo "          PULSES ${E}MeV CONV  (${VAR}): ${pulses_CONV}"
+    echo "          PULSES ${E}MeV ${MOD} (${VAR}): ${pulses}"
     echo "---------------------------------------------------------------"
   done
 
@@ -858,7 +834,7 @@ run_variant() {
     SIM="sim${E}MeV_${VAR}"
     rm -f "$SIM"/*PADDED.mhd  "$SIM"/*PADDED.raw 
     rm -f "$SIM"/*fort.23 "$SIM"/*fort.19 "$SIM"/*.log "$SIM"/*R00*.out
-    rm -f "$SIM"/DOSE_${E}MeV_{1pulses_CONV,1pulses_FLASH,CONV,FLASH,GRID,orig}.mhd
+    rm -f "$SIM"/DOSE_${E}MeV_{1pulses_${MOD},${MOD},GRID,orig}.mhd
     rm -f "$SIM"/dose_tot*.mhd "$SIM"/avg.mhd
     mv "$SIM" "AUTO_sim${E}MeV_${AUTO_IDX[$E]}_${VAR}"
   done
@@ -872,10 +848,7 @@ export FRED_MATPLOTLIB_BACKEND=Agg
 shopt -s nullglob  
 for E in "${energies[@]}"; do
     AUTO="AUTO_sim${E}MeV_${AUTO_IDX[$E]}_${VAR}"
-
-    for MODE in FLASH CONV; do
-      # Seleziona la mappa BEV dell'energia e della modalità corrente
-      maps=( "${AUTO}"/DOSE_${E}MeV_*pulses_${MODE}_BEV_isodose.mhd )
+    maps=( "${AUTO}"/DOSE_${E}MeV_*pulses_${MOD}_BEV_isodose.mhd )
 
       if [[ ${#maps[@]} -eq 0 ]]; then
         echo "Attenzione: mappa isodose ${MODE} non trovata in ${AUTO}"
@@ -885,7 +858,7 @@ for E in "${energies[@]}"; do
       fi
 
       MAP="${maps[0]}"
-      OUT="${AUTO}/ISODOSE_BEV_${E}_${MODE}_${AUTO_IDX[$E]}_${VAR}.png"
+      OUT="${AUTO}/ISODOSE_BEV_${E}_${MOD}_${AUTO_IDX[$E]}_${VAR}.png"
 
       rm -f plot.png
       python3 -W ignore starter_kit/map_viewer_isodose.py \
@@ -900,15 +873,15 @@ for E in "${energies[@]}"; do
         echo "Errore: il viewer non ha prodotto il PNG per $MAP"
       fi
     done
-  done
+
 
   echo "=== ${VAR} completata ==="
 
 }
-# aperture +/-2 mm per TUTTE le energie
+# aperture +/-5 mm per TUTTE le energie
 for E in "${energies[@]}"; do
   python3 starter_kit/vary_aperture.py "AUTO_sim${E}MeV_${AUTO_IDX[$E]}/aperture.out" \
-      --delta-mm 2 --outdir "AUTO_sim${E}MeV_${AUTO_IDX[$E]}"
+      --delta-mm 5 --outdir "AUTO_sim${E}MeV_${AUTO_IDX[$E]}"
 done
 
 run_variant plus     # lancia, ATTENDE la fine, post-processing
@@ -922,7 +895,7 @@ CURRENT_AUTO_SIMS=()
 CURRENT_SIM_ARGS=()
 for E in "${energies[@]}"; do
   base="AUTO_sim${E}MeV_${AUTO_IDX[$E]}"
-  for sim in "$base" "${base}_plus2mm" "${base}_minus2mm"; do
+  for sim in "$base" "${base}_plus5mm" "${base}_minus5mm"; do
     [[ -d "$sim" && ! -L "$sim" ]] || { echo "ERROR: Current run simulation missing: $sim" >&2; exit 1; }
     CURRENT_AUTO_SIMS+=("$sim")
     CURRENT_SIM_ARGS+=(--sim "$sim")
@@ -939,7 +912,7 @@ printf 'CURRENT FULL CHAIN RUN: %s\n' "${CURRENT_AUTO_SIMS[*]}"
 # ============================================================================
 echo ""
 echo "=============== CURRENT RUN: FINAL PTV COVERAGE CHECK / RESULTS ==============="
-python3 starter_kit/ptv_final_check.py "$SETUP_VERIFICA_PTV" "$PTV_RUN_DIR" "${CURRENT_AUTO_SIMS[@]}"
+python3 starter_kit/ptv_final_check.py "$SETUP_VERIFICA_PTV" "$PTV_RUN_DIR" "${CURRENT_AUTO_SIMS[@]}" --mode "${MOD}"
 
 
 echo "Current-run PTV comparison, YES-only summaries, and results collection completed."
@@ -955,12 +928,12 @@ OAR_PLAN_ARGS=()
 for roi in "${ROIs_plan[@]}"; do
   OAR_PLAN_ARGS+=(--oar-plan "imgs/${roi}.mhd")
 done
-python3 starter_kit/oar_comparison.py  --root "$PWD" --ptv-table "$PTV_RUN_TABLE" "${CURRENT_SIM_ARGS[@]}" "${OAR_PLAN_ARGS[@]}" --prescription-gy "${preD}" --prescription-level-percent "${Pdose}"
+python3 starter_kit/oar_comparison.py  --root "$PWD" --ptv-table "$PTV_RUN_TABLE" "${CURRENT_SIM_ARGS[@]}" "${OAR_PLAN_ARGS[@]}" --prescription-gy "${preD}" --prescription-level-percent "${Pdose}" --mode "${MOD}"
 
 echo "Current-run OAR comparison and YES-only per-plan table_oar.txt completed."
 echo ""
-echo "================ FINAL PTV COMPARISON (THIS RUN ONLY) ================"
-cat "$PTV_RUN_DIR/PTV_coverage_comparison.txt"
+#echo "================ FINAL PTV COMPARISON (THIS RUN ONLY) ================"
+#cat "$PTV_RUN_DIR/PTV_coverage_comparison.txt"
 echo "================ FINAL OAR COMPARISON (THIS RUN ONLY) ================"
 echo "Dmax and D(v) minima, including different winners, are printed above."
 echo "OAR text comparison is saved in oar_analysis/run_*/OAR_comparison_table.txt"
@@ -971,7 +944,7 @@ echo "Historical AUTO_sim and results/ folders have not been re-analyzed or over
 # ============================================================================
 # This block starts ONLY after the Monte Carlo, PTV and OAR post-processing.
 # CURRENT_SIM_ARGS was populated from AUTO_IDX immediately after the simulation
-# phase, and contains only the original, plus2mm and minus2mm simulations
+# phase, and contains only the original, plus5mm and minus5mm simulations
 # created in THIS invocation (3 cases for one energy; 6 for both energies).
 #
 # pulse_number_optimizer.sh optimizes only CONV; FLASH is NOT optimized.
@@ -979,21 +952,22 @@ echo "Historical AUTO_sim and results/ folders have not been re-analyzed or over
 # and reads dose maps, ROI and DVHs without overwriting original .mhd/.raw,
 # dose, isodose, DVH or AUTO_sim content.
 echo "================ CONV PULSE OPTIMIZATION — CURRENT RUN ================"
+if [[ "$MOD" == "CONV" ]]; then
+	if python3 starter_kit/pulse_number_optimizer.py \
+    	--setup "$SETUP_VERIFICA_PTV" \
+    	"${CURRENT_SIM_ARGS[@]}" \
+    	--require-complete-run; then
 
-if python3 starter_kit/pulse_number_optimizer.py \
-    --setup "$SETUP_VERIFICA_PTV" \
-    "${CURRENT_SIM_ARGS[@]}" \
-    --require-complete-run; then
+    	echo "CONV pulse optimization completed."
+    	echo "Reports: pulse_optimization_runs/run_*/CONFRONTO_FINALE_IMPULSI.txt"
 
-    echo "CONV pulse optimization completed."
-    echo "Reports: pulse_optimization_runs/run_*/CONFRONTO_FINALE_IMPULSI.txt"
-
-else
-    status=$?
-    echo "WARNING: CONV pulse optimizer returned an error (exit code $status)." >&2
-    echo "Review the newest pulse_optimization_runs/run_*/errori.csv and terminal log." >&2
-    echo "Original AUTO_sim and dose/isodose maps have not been changed by this block." >&2
-    exit "$status"
+	else
+    	status=$?
+    	echo "WARNING: CONV pulse optimizer returned an error (exit code $status)." >&2
+    	echo "Review the newest pulse_optimization_runs/run_*/errori.csv and terminal log." >&2
+    	echo "Original AUTO_sim and dose/isodose maps have not been changed by this block." >&2
+    	exit "$status"
+	fi
 fi
 
 

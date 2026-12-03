@@ -30,7 +30,13 @@ echo "PRIMARIES: ${primaries}" >> setup.out
 echo "How many CPUs are available?"
 read available_CPUs
 echo "AVAILABLE CPUs: ${available_CPUs}" >> setup.out
-
+echo "Modality? (FLASH or CONV)"
+read -r MOD
+if [[ "$MOD" != "FLASH" && "$MOD" != "CONV" ]]; then
+    echo 'Modality not valid, choose "FLASH" or "CONV"'
+    exit 1
+fi
+echo "MODALITY: ${MOD}" >> setup.out
 
 
 num_energies=${#energies[@]}

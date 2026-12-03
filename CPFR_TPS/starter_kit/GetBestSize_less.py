@@ -10,6 +10,8 @@ copertura geometrica 3D del PTV e' >= --min-coverage; tra le ammesse vince quell
 con minima differenza volumetrica (volume fuori PTV + volume PTV scoperto).
 Se nessuna LUT e' ammessa: fallback 5x5 cm2 (NON validato, avviso su stderr).
 
+File LUT cercati nella cartella: LUT_<E>MeV_<X>x<Y>cm2, con X e Y in 2..5 a passo 0.2.
+
 OUTPUT: su stdout SOLO due righe (tutto il resto va su stderr):
     Xsize: <cm>
     Ysize: <cm>
@@ -71,17 +73,24 @@ def parse_args():
     return a
 
 
+def _on_grid(v, start=2.0, step=0.2, n=15, tol=1e-7):
+    """True se v e' uno dei nodi start + i*step, con i = 0..n (qui 2.0, 2.2, ..., 5.0)."""
+    i = round((v - start) / step)
+    return 0 <= i <= n and abs(v - (start + i * step)) < tol
+
+
 def candidate_files(folder, E):
-    """LUT_<E>MeV_<X>x<Y>cm2 con X in 2..5 passo 0.2 e Y in 2,3,4,5."""
-    pat = re.compile(r'^LUT_' + re.escape(E) + r'MeV_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)cm2(?:\.[^.]+)?$')
+    """LUT_<E>MeV_<X>x<Y>cm2 con X e Y in 2..5 a passo 0.2."""
+    pat = re.compile(
+        r'LUT_' + re.escape(E) + r'MeV_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)cm2(?:\.[^.]+)?'
+    )
     files = []
     for path in Path(folder).iterdir():
         m = pat.fullmatch(path.name) if path.is_file() else None
         if m is None:
             continue
         x, y = float(m[1]), float(m[2])
-        ix = round((x - 2.0) / 0.2)
-        if 0 <= ix <= 15 and abs(x - (2 + ix * 0.2)) < 1e-7 and y in (2., 3., 3.2, 3.4, 3.6, 3.8, 4., 5.):
+        if _on_grid(x) and _on_grid(y):
             files.append((x, y, path))
     return sorted(files, key=lambda v: (v[0], v[1]))
 
