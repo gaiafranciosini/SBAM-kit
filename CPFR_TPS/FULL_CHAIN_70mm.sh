@@ -904,7 +904,8 @@ done
 [[ ${#CURRENT_AUTO_SIMS[@]} -gt 0 ]] || { echo "ERROR: No current run AUTO_sim folders" >&2; exit 1; }
 # Unique, run-scoped report. Never reused and never overwritten.
 PTV_RUN_DIR="$PWD/PTV_coverage_comparison_$(date +%Y%m%d_%H%M%S)_$$"
-PTV_RUN_TABLE="$PTV_RUN_DIR/PTV_coverage_table.csv"
+#correzione del 9.12.2026
+PTV_RUN_TABLE="$PWD/results/report/PTV_coverage_table.csv"
 printf 'CURRENT FULL CHAIN RUN: %s\n' "${CURRENT_AUTO_SIMS[*]}"
 
 # ============================================================================
