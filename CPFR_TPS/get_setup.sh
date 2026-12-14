@@ -37,7 +37,9 @@ if [[ "$MOD" != "FLASH" && "$MOD" != "CONV" ]]; then
     exit 1
 fi
 echo "MODALITY: ${MOD}" >> setup.out
-
+echo "BOLUS [yes] [no]"
+read BOLUS 
+echo "BOLUS [yes] [no]:${BOLUS}" >> setup.out
 
 num_energies=${#energies[@]}
 

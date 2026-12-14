@@ -41,7 +41,7 @@ INPs=""
 primaries_per_CPU=""
 CPUs=""
 MOD=""
-
+BOLUS=""
 # Legge il file riga per riga
 while IFS= read -r line; do
     case "$line" in
@@ -65,6 +65,9 @@ while IFS= read -r line; do
             ;;
         "MODALITY:"*)
            MOD=${line#MODALITY: }
+           ;;
+        "BOLUS:"*)
+           BOLUS=${line#BOLUS: }
            ;;
         "INP FILES:"*)
             INPs=${line#INP FILES: }
@@ -249,14 +252,30 @@ read -r dimX dimY dimZ < <(echo "$output" | awk '{
     print "";
 }')
 
-cropZ=$(python3 - <<'EOF'
+# Con bolus = yes, cropZ parte dal primo slice non nullo del bolus;
+# altrimenti dal primo slice non nullo del PTV (comportamento precedente).
+if [[ "${bolus,,}" == "yes" ]]; then
+    cropMask="imgs/BOLUS.mhd"
+else
+    cropMask="imgs/PTV_SH.mhd"
+fi
+
+cropZ=$(CROP_MASK="$cropMask" python3 - <<'EOF'
+import os, sys
 import SimpleITK as sitk, numpy as np
-a = sitk.GetArrayFromImage(sitk.ReadImage("imgs/PTV_SH.mhd"))   # (z, y, x)
+path = os.environ["CROP_MASK"]
+a = sitk.GetArrayFromImage(sitk.ReadImage(path))   # (z, y, x)
 z = np.where(a.sum(axis=(1, 2)) > 0)[0]
+if z.size == 0:
+    sys.exit(f"ERROR: {path} has no non-zero voxels")
 #margin = 5   # slice di margine, da scegliere in base alla fisica
 print(max(int(z.min()), 0))
 EOF
 )
+#cropZ=$(( idxPTVz - 1 ))
+if ((cropZ<0)); then
+    cropZ=0
+fi
 #cropZ=$(( idxPTVz - 1 ))
 if ((cropZ<0)); then
     cropZ=0
@@ -952,8 +971,9 @@ echo "Historical AUTO_sim and results/ folders have not been re-analyzed or over
 # It creates new, unique output folders under pulse_optimization_runs/run_*
 # and reads dose maps, ROI and DVHs without overwriting original .mhd/.raw,
 # dose, isodose, DVH or AUTO_sim content.
-echo "================ CONV PULSE OPTIMIZATION — CURRENT RUN ================"
+
 if [[ "$MOD" == "CONV" ]]; then
+        echo "================ CONV PULSE OPTIMIZATION — CURRENT RUN ================"
 	if python3 starter_kit/pulse_number_optimizer.py \
     	--setup "$SETUP_VERIFICA_PTV" \
     	"${CURRENT_SIM_ARGS[@]}" \
