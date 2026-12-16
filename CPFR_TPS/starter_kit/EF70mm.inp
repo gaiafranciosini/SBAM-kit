@@ -15,7 +15,7 @@ EMFCUT        -5E-05      5E-5  0.000001  HYDROGEN  @LASTMAT          PROD-CUT
 * Geometry
 GEOBEGIN                                                              COMBNAME
 * ..+....1....+....2....+....3....+....4....+....5....+....6....+....7...
-VOXELS    -19.806081-25.151000         0                              CT        
+VOXELS    -20.096557-25.229246         0                              CT        
     0    0             CT Target
 *
 * Bodies
@@ -232,5 +232,5 @@ ROT-DEFI         301         0       -30         0         0         0rot1
 USRBIN           10.       228      -23.  4.082032  4.082032       6.0dose2     
 USRBIN     -4.082032 -4.082032        0.      76.0      76.0      16.0&         
 RANDOMIZ                    1.
-START      2.000E+05                                     0.0                    
+START      1.000E+06                                     0.0                    
 STOP
