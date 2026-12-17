@@ -161,7 +161,9 @@ python3 starter_kit/RotMapsQuat.py "$CT" "$Vx" "$Vy" "$Vz" imgs/CT_ROT.mhd >    
 echo "CT rotated and saved as imgs/CT_ROT.mhd"
 
 echo "Shifting ROIs and CT to center the PTV in [0,0,z]"
-
+if [[ "${bolus,,}" == "yes" ]]; then
+     python3 starter_kit/RotROIsQuat.py "imgs/Bolus.mhd" "$Vx" "$Vy" "$Vz" imgs/Bolus_ROT.mhd > trash.out
+fi
 output=$(grep -F "ISO_PTV[voxel]:" ptv.out | head -n 1)
 read -r idxPTVx idxPTVy idxPTVz < <(echo "$output" | awk '{
   count = 0;
@@ -211,7 +213,9 @@ for roi in "${ROIs[@]}"; do
   echo "${roi} shifted and saved as imgs/${roi}_SH.mhd"
 done
 echo
-
+if [[ "${bolus,,}" == "yes" ]]; then
+     python3 starter_kit/map_shift "imgs/Bolus_ROT.mhd"  "${SHx}" "${SHy}" 0  imgs/Bolus_SH.mhd > trash.out
+fi
 # 3. FIELD SIZE dimensions (modify slit size with applicator)
 echo "Optimising field size for each shaper orientation"
 
@@ -255,7 +259,7 @@ read -r dimX dimY dimZ < <(echo "$output" | awk '{
 # Con bolus = yes, cropZ parte dal primo slice non nullo del bolus;
 # altrimenti dal primo slice non nullo del PTV (comportamento precedente).
 if [[ "${bolus,,}" == "yes" ]]; then
-    cropMask="imgs/BOLUS.mhd"
+    cropMask="imgs/BOLUS_SH.mhd"
 else
     cropMask="imgs/PTV_SH.mhd"
 fi
